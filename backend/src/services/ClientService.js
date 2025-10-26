@@ -3,7 +3,7 @@
  * Business logic for managing clients (customers of accounting firms)
  */
 
-const { createClient: createSupabaseClient } = require("../config/supabase");
+const { supabaseAdmin } = require("../config/supabase");
 const {
   ValidationError,
   NotFoundError,
@@ -15,7 +15,7 @@ class ClientService {
    * Create a new client
    */
   static async create(data, organizationId, createdBy) {
-    const supabase = createSupabaseClient();
+    const supabase = supabaseAdmin;
 
     // Validate required fields
     if (!data.name || data.name.trim().length === 0) {
@@ -94,7 +94,7 @@ class ClientService {
    * Get all clients for an organization
    */
   static async getByOrganization(organizationId, filters = {}) {
-    const supabase = createSupabaseClient();
+    const supabase = supabaseAdmin;
 
     try {
       let query = supabase
@@ -170,7 +170,7 @@ class ClientService {
    * Get client by ID
    */
   static async getById(clientId, organizationId) {
-    const supabase = createSupabaseClient();
+    const supabase = supabaseAdmin;
 
     try {
       const { data, error } = await supabase
@@ -198,7 +198,7 @@ class ClientService {
    * Get client with statistics (document counts, etc.)
    */
   static async getWithStats(clientId, organizationId) {
-    const supabase = createSupabaseClient();
+    const supabase = supabaseAdmin;
 
     try {
       // Get client details
@@ -249,7 +249,7 @@ class ClientService {
    * Update client
    */
   static async update(clientId, organizationId, data) {
-    const supabase = createSupabaseClient();
+    const supabase = supabaseAdmin;
 
     // Build update object with only allowed fields
     const updateData = {};
@@ -316,7 +316,7 @@ class ClientService {
    * Delete client (soft delete - deactivate)
    */
   static async delete(clientId, organizationId) {
-    const supabase = createSupabaseClient();
+    const supabase = supabaseAdmin;
 
     try {
       const { data, error } = await supabase
@@ -353,7 +353,7 @@ class ClientService {
    * Find client by Tax ID (PIB) - Used by OCR routing
    */
   static async findByTaxId(taxId, organizationId) {
-    const supabase = createSupabaseClient();
+    const supabase = supabaseAdmin;
 
     try {
       const { data, error } = await supabase.rpc("find_client_by_tax_id", {
@@ -377,7 +377,7 @@ class ClientService {
    * Find client by name (fuzzy matching) - Used by OCR routing fallback
    */
   static async findByName(name, organizationId, threshold = 0.6) {
-    const supabase = createSupabaseClient();
+    const supabase = supabaseAdmin;
 
     try {
       const { data, error } = await supabase.rpc("find_client_by_name", {
@@ -402,7 +402,7 @@ class ClientService {
    * Search clients (combines tax_id and name search)
    */
   static async search(organizationId, searchTerm) {
-    const supabase = createSupabaseClient();
+    const supabase = supabaseAdmin;
 
     try {
       // Try exact PIB match first
@@ -429,7 +429,7 @@ class ClientService {
    * Get client's documents
    */
   static async getDocuments(clientId, organizationId, filters = {}) {
-    const supabase = createSupabaseClient();
+    const supabase = supabaseAdmin;
 
     try {
       // First verify client belongs to organization
@@ -487,7 +487,7 @@ class ClientService {
    * Assign accountant to client
    */
   static async assignAccountant(clientId, organizationId, accountantId) {
-    const supabase = createSupabaseClient();
+    const supabase = supabaseAdmin;
 
     try {
       // Verify accountant is a member of the organization
