@@ -275,8 +275,10 @@ class ApiService {
 
     // get auth headers but only use Authorization (no Content-Type for multipart)
     const authHeaders = await this.getAuthHeaders();
+    const currentOrgId = localStorage.getItem("currentOrganizationId");
     const headers = {
       Authorization: authHeaders.Authorization,
+      ...(currentOrgId ? { "X-Organization-Id": currentOrgId } : {}),
     };
 
     try {

@@ -6,6 +6,8 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
+    "dev:debug": "nodemon --inspect=0.0.0.0:9229 src/server.js",
+    "debug": "node --inspect-brk=0.0.0.0:9229 src/server.js",
     "test": "jest",
     "lint": "eslint src/",
     "lint:fix": "eslint src/ --fix"

@@ -3,7 +3,7 @@
  * Verifies JWT tokens from Supabase Auth and attaches user to request
  */
 
-const { createClient } = require("../config/supabase");
+const { supabaseAdmin } = require("../config/supabase");
 
 /**
  * Middleware to require authentication
@@ -23,12 +23,11 @@ const requireAuth = async (req, res, next) => {
 
     const token = authHeader.replace("Bearer ", "");
 
-    // Verify token with Supabase
-    const supabase = createClient();
+    // verify token with Supabase Admin (bypasses window requirement)
     const {
       data: { user },
       error,
-    } = await supabase.auth.getUser(token);
+    } = await supabaseAdmin.auth.getUser(token);
 
     if (error || !user) {
       return res.status(401).json({
@@ -37,7 +36,6 @@ const requireAuth = async (req, res, next) => {
       });
     }
 
-    // Attach user and token to request
     req.user = user;
     req.token = token;
 
@@ -66,11 +64,10 @@ const optionalAuth = async (req, res, next) => {
     }
 
     const token = authHeader.replace("Bearer ", "");
-    const supabase = createClient();
     const {
       data: { user },
       error,
-    } = await supabase.auth.getUser(token);
+    } = await supabaseAdmin.auth.getUser(token);
 
     if (!error && user) {
       req.user = user;

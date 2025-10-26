@@ -11,6 +11,7 @@ const { testConnection } = require("./config/supabase");
 const authRoutes = require("./routes/auth");
 const organizationRoutes = require("./routes/organizations");
 const clientRoutes = require("./routes/clients");
+const documentRoutes = require("./routes/documents");
 
 // Import error handling middleware
 const { errorHandler, notFoundHandler } = require("./middleware/errorHandler");
@@ -94,6 +95,7 @@ app.get("/health", async (req, res) => {
 app.use("/api/auth", authRoutes);
 app.use("/api/organizations", organizationRoutes);
 app.use("/api/clients", clientRoutes);
+app.use("/api/documents", documentRoutes);
 
 app.get("/", (req, res) => {
   res.json({

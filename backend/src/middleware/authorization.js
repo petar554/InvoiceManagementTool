@@ -3,7 +3,7 @@
  * Handles organization membership checks and role-based access control
  */
 
-const { createClient } = require("../config/supabase");
+const { supabaseAdmin } = require("../config/supabase");
 
 /**
  * Middleware to check if user is a member of the specified organization
@@ -14,25 +14,53 @@ const checkOrgMembership = async (req, res, next) => {
   try {
     const userId = req.user.id;
 
-    // Try to extract organization_id from different sources
-    const organizationId =
+    // #TODO: delete in prod
+    // Debug: log headers to verify
+    console.log("Headers received:", {
+      "x-organization-id": req.headers["x-organization-id"],
+      authorization: req.headers.authorization ? "Present" : "Missing",
+    });
+
+    let organizationId =
       req.params.organizationId ||
-      req.params.id || // For routes like GET /organizations/:id
       req.query.organization_id ||
-      req.body.organization_id;
+      req.body.organization_id ||
+      req.headers["x-organization-id"]; // Express converts headers to lowercase
+
+    console.log("📋 Organization ID extracted:", organizationId);
+
+    // for client route get organization_id from client record
+    if (!organizationId) {
+      if (req.params.id && req.baseUrl.includes("/clients")) {
+        const { data: client, error } = await supabaseAdmin
+          .from("clients")
+          .select("organization_id")
+          .eq("id", req.params.id)
+          .single();
+
+        if (error || !client) {
+          return res.status(404).json({
+            error: "Resource not found",
+            message: "Client not found",
+          });
+        }
+
+        organizationId = client.organization_id;
+      }
+      // TODO: add similar logic for other resources (invoices, contracts, etc.)
+    }
 
     if (!organizationId) {
       return res.status(400).json({
         error: "Organization ID required",
-        message: "Please provide organization_id in request",
+        message:
+          "Please provide organization_id in request or ensure resource belongs to an organization",
       });
     }
-
     // Check if user is a member of this organization
-    const supabase = createClient();
-    const { data, error } = await supabase
+    const { data, error } = await supabaseAdmin
       .from("organization_members")
-      .select("role, is_active")
+      .select("role")
       .eq("user_id", userId)
       .eq("organization_id", organizationId)
       .single();
@@ -41,13 +69,6 @@ const checkOrgMembership = async (req, res, next) => {
       return res.status(403).json({
         error: "Access denied",
         message: "You are not a member of this organization",
-      });
-    }
-
-    if (!data.is_active) {
-      return res.status(403).json({
-        error: "Access denied",
-        message: "Your membership in this organization is inactive",
       });
     }
 
@@ -107,12 +128,10 @@ const requireAnyOrgMembership = async (req, res, next) => {
   try {
     const userId = req.user.id;
 
-    const supabase = createClient();
-    const { data, error } = await supabase
+    const { data, error } = await supabaseAdmin
       .from("organization_members")
       .select("organization_id")
       .eq("user_id", userId)
-      .eq("is_active", true)
       .limit(1);
 
     if (error || !data || data.length === 0) {
