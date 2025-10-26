@@ -1,26 +1,34 @@
-import React, { useState } from 'react'
-import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { useAuth } from '../contexts/AuthContext'
+import React, { useState } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import { useAuth } from "../contexts/AuthContext";
+import { useOrganization } from "../contexts/OrganizationContext";
+import OrganizationSelector from "./OrganizationSelector";
 
 export default function Layout({ children }) {
-  const [sidebarOpen, setSidebarOpen] = useState(false)
-  const { user, signOut } = useAuth()
-  const location = useLocation()
-  const navigate = useNavigate()
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const { user, signOut } = useAuth();
+  const { isOrgAdmin } = useOrganization();
+  const location = useLocation();
+  const navigate = useNavigate();
+  console.log("Layout Debug:", { isOrgAdmin, user });
 
   const navigation = [
-    { name: 'Dashboard', href: '/dashboard', icon: '📊' },
-    { name: 'Dokumenti', href: '/documents', icon: '📄' },
-    { name: 'Upload', href: '/upload', icon: '📤' },
-    { name: 'Profil', href: '/profile', icon: '👤' },
-  ]
+    { name: "Dashboard", href: "/dashboard", icon: "📊" },
+    { name: "Klijenti", href: "/clients", icon: "👥" },
+    { name: "Dokumenti", href: "/documents", icon: "📄" },
+    { name: "Upload", href: "/upload", icon: "📤" },
+    ...(isOrgAdmin
+      ? [{ name: "Organizacija", href: "/organizations", icon: "🏢" }]
+      : []),
+    { name: "Profil", href: "/profile", icon: "👤" },
+  ];
 
   const handleSignOut = async () => {
-    const { error } = await signOut()
+    const { error } = await signOut();
     if (!error) {
-      navigate('/login')
+      navigate("/login");
     }
-  }
+  };
 
   return (
     <div className="min-h-screen bg-gray-50 flex">
@@ -33,27 +41,35 @@ export default function Layout({ children }) {
       )}
 
       {/* sidebar */}
-      <div className={`
-        fixed inset-y-0 left-0 z-50 w-64 bg-white shadow-lg transform transition-transform duration-300 ease-in-out lg:relative lg:translate-x-0
-        ${sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}
-      `}>
+      <div
+        className={`
+        fixed inset-y-0 left- 0 z-50 w-64 bg-white shadow-lg transform transition-transform duration-300 ease-in-out lg:relative lg:translate-x-0
+        ${sidebarOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"}
+      `}
+      >
         <div className="flex items-center justify-center h-16 bg-primary-600">
           <h1 className="text-xl font-bold text-white">Invoice Manager</h1>
         </div>
-        
+
         <nav className="mt-8">
+          {/* Organization Selector */}
+          <div className="px-4 mb-6">
+            <OrganizationSelector />
+          </div>
+
           <div className="px-4 space-y-2">
             {navigation.map((item) => {
-              const isActive = location.pathname === item.href
+              const isActive = location.pathname === item.href;
               return (
                 <Link
                   key={item.name}
                   to={item.href}
                   className={`
                     flex items-center px-4 py-3 text-sm font-medium rounded-lg transition-colors
-                    ${isActive
-                      ? 'bg-primary-100 text-primary-700 border-r-2 border-primary-500'
-                      : 'text-gray-700 hover:bg-gray-100'
+                    ${
+                      isActive
+                        ? "bg-primary-100 text-primary-700 border-r-2 border-primary-500"
+                        : "text-gray-700 hover:bg-gray-100"
                     }
                   `}
                   onClick={() => setSidebarOpen(false)}
@@ -61,7 +77,7 @@ export default function Layout({ children }) {
                   <span className="mr-3 text-lg">{item.icon}</span>
                   {item.name}
                 </Link>
-              )
+              );
             })}
           </div>
         </nav>
@@ -71,12 +87,12 @@ export default function Layout({ children }) {
           <div className="flex items-center space-x-3">
             <div className="flex-shrink-0">
               <div className="w-8 h-8 bg-primary-600 rounded-full flex items-center justify-center text-white text-sm font-medium">
-                {user?.email?.charAt(0).toUpperCase() || 'U'}
+                {user?.email?.charAt(0).toUpperCase() || "U"}
               </div>
             </div>
             <div className="flex-1 min-w-0">
               <p className="text-sm font-medium text-gray-900 truncate">
-                {user?.email || 'Korisnik'}
+                {user?.email || "Korisnik"}
               </p>
               <p className="text-xs text-gray-500">Online</p>
             </div>
@@ -103,15 +119,26 @@ export default function Layout({ children }) {
                 onClick={() => setSidebarOpen(true)}
               >
                 <span className="sr-only">Open sidebar</span>
-                <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
+                <svg
+                  className="h-6 w-6"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={2}
+                    d="M4 6h16M4 12h16M4 18h16"
+                  />
                 </svg>
               </button>
 
               {/* page title */}
               <div className="flex-1 lg:flex-none">
                 <h1 className="text-lg font-semibold text-gray-900 lg:hidden">
-                  {navigation.find(item => item.href === location.pathname)?.name || 'Invoice Manager'}
+                  {navigation.find((item) => item.href === location.pathname)
+                    ?.name || "Invoice Manager"}
                 </h1>
               </div>
 
@@ -120,8 +147,18 @@ export default function Layout({ children }) {
                 {/* notifications */}
                 <button className="text-gray-500 hover:text-gray-700 relative">
                   <span className="sr-only">View notifications</span>
-                  <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 17h5l-5 5-5-5h5z" />
+                  <svg
+                    className="h-6 w-6"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    stroke="currentColor"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={2}
+                      d="M15 17h5l-5 5-5-5h5z"
+                    />
                   </svg>
                   {/* notifications badge */}
                   <span className="absolute -top-1 -right-1 bg-red-500 text-white text-xs rounded-full h-4 w-4 flex items-center justify-center">
@@ -134,12 +171,12 @@ export default function Layout({ children }) {
                   <div className="flex items-center space-x-3">
                     <div className="flex-shrink-0">
                       <div className="w-8 h-8 bg-primary-600 rounded-full flex items-center justify-center text-white text-sm font-medium">
-                        {user?.email?.charAt(0).toUpperCase() || 'U'}
+                        {user?.email?.charAt(0).toUpperCase() || "U"}
                       </div>
                     </div>
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-medium text-gray-900">
-                        {user?.email || 'Korisnik'}
+                        {user?.email || "Korisnik"}
                       </p>
                     </div>
                   </div>
@@ -157,5 +194,5 @@ export default function Layout({ children }) {
         </main>
       </div>
     </div>
-  )
+  );
 }
