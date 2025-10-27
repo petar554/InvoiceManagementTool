@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { useNavigate } from "react-router-dom";
 import { useOrganization } from "../contexts/OrganizationContext";
 import { useNotification } from "../contexts/NotificationContext";
 import apiService from "../services/apiService";
@@ -9,6 +10,7 @@ import {
 } from "@heroicons/react/24/outline";
 
 const ClientsPage = () => {
+  const navigate = useNavigate();
   const { currentOrganization, isAccountant } = useOrganization();
   const { showError, showSuccess } = useNotification();
   const [clients, setClients] = useState([]);
@@ -88,6 +90,10 @@ const ClientsPage = () => {
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleViewDetails = (clientId) => {
+    navigate(`/clients/${clientId}`);
   };
 
   const filteredClients = clients.filter(
@@ -210,7 +216,10 @@ const ClientsPage = () => {
                 <span className="text-xs text-gray-500">
                   {client.document_count || 0} documents
                 </span>
-                <button className="text-sm text-blue-600 hover:text-blue-700 font-medium">
+                <button
+                  onClick={() => handleViewDetails(client.id)}
+                  className="text-sm text-blue-600 hover:text-blue-700 font-medium"
+                >
                   View Details
                 </button>
               </div>
