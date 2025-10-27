@@ -8,7 +8,56 @@ import {
   PencilIcon,
   TrashIcon,
   DocumentTextIcon,
+  FolderIcon,
+  FolderOpenIcon,
+  ChevronRightIcon,
+  ChevronDownIcon,
 } from "@heroicons/react/24/outline";
+
+// Inicijalna folder struktura
+const INITIAL_FOLDER_STRUCTURE = [
+  {
+    id: "fakture",
+    name: "Fakture",
+    type: "folder",
+    expanded: false,
+    documentCount: 0,
+    children: [
+      {
+        id: "ulazne-fakture",
+        name: "Ulazne fakture",
+        type: "folder",
+        expanded: false,
+        documentCount: 0,
+        children: [],
+      },
+      {
+        id: "izlazne-fakture",
+        name: "Izlazne fakture",
+        type: "folder",
+        expanded: false,
+        documentCount: 0,
+        children: [],
+      },
+    ],
+  },
+  {
+    id: "izvodi",
+    name: "Izvodi",
+    type: "folder",
+    expanded: false,
+    documentCount: 0,
+    children: [],
+  },
+  {
+    id: "ugovori",
+    name: "Ugovori",
+    type: "folder",
+    expanded: false,
+    documentCount: 0,
+    children: [],
+  },
+];
 
 const ClientDetailsPage = () => {
   const { clientId } = useParams();
@@ -19,6 +68,10 @@ const ClientDetailsPage = () => {
   const [client, setClient] = useState(null);
   const [loading, setLoading] = useState(true);
   const [documents, setDocuments] = useState([]);
+  const [folderStructure, setFolderStructure] = useState(
+    INITIAL_FOLDER_STRUCTURE
+  );
+  const [selectedFolder, setSelectedFolder] = useState(null);
   const [stats, setStats] = useState({
     total_documents: 0,
     this_month: 0,
@@ -82,6 +135,29 @@ const ClientDetailsPage = () => {
 
   const handleBack = () => {
     navigate("/clients");
+  };
+
+  // Toggle folder expand/collapse
+  const toggleFolder = (folderId) => {
+    const updateFolders = (folders) => {
+      return folders.map((folder) => {
+        if (folder.id === folderId) {
+          return { ...folder, expanded: !folder.expanded };
+        }
+        if (folder.children && folder.children.length > 0) {
+          return { ...folder, children: updateFolders(folder.children) };
+        }
+        return folder;
+      });
+    };
+    setFolderStructure(updateFolders(folderStructure));
+  };
+
+  // Select folder to show its documents
+  const handleFolderClick = (folder) => {
+    setSelectedFolder(folder);
+    console.log("📁 Selected folder:", folder.name);
+    // TODO: Load documents for this folder
   };
 
   if (loading) {
@@ -219,20 +295,136 @@ const ClientDetailsPage = () => {
         </div>
       </div>
 
-      {/* Documents Section - Placeholder */}
-      <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
-        <h2 className="text-lg font-semibold text-gray-900 mb-4">
-          Recent Documents
-        </h2>
-        {documents.length === 0 ? (
-          <div className="text-center py-12">
-            <DocumentTextIcon className="w-12 h-12 text-gray-400 mx-auto mb-4" />
-            <p className="text-gray-500">No documents yet</p>
+      {/* Documents Section with Folder Structure */}
+      <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
+        {/* Folder Tree - Left Sidebar */}
+        <div className="lg:col-span-1">
+          <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-4">
+            <h2 className="text-lg font-semibold text-gray-900 mb-4">
+              Document Folders
+            </h2>
+            <FolderTree
+              folders={folderStructure}
+              onToggle={toggleFolder}
+              onSelect={handleFolderClick}
+              selectedFolder={selectedFolder}
+            />
           </div>
-        ) : (
-          <div className="space-y-2">{/* Document list will go here */}</div>
-        )}
+        </div>
+
+        {/* Documents List - Main Content */}
+        <div className="lg:col-span-3">
+          <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
+            <h2 className="text-lg font-semibold text-gray-900 mb-4">
+              {selectedFolder ? `${selectedFolder.name}` : "All Documents"}
+            </h2>
+            {documents.length === 0 ? (
+              <div className="text-center py-12">
+                <DocumentTextIcon className="w-12 h-12 text-gray-400 mx-auto mb-4" />
+                <p className="text-gray-500">
+                  {selectedFolder
+                    ? `No documents in ${selectedFolder.name}`
+                    : "No documents yet"}
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {/* Document list will go here */}
+              </div>
+            )}
+          </div>
+        </div>
       </div>
+    </div>
+  );
+};
+
+// FolderTree Component - rekurzivna komponenta za prikaz folder strukture
+const FolderTree = ({
+  folders,
+  onToggle,
+  onSelect,
+  selectedFolder,
+  level = 0,
+}) => {
+  return (
+    <div className="space-y-1">
+      {folders.map((folder) => (
+        <FolderItem
+          key={folder.id}
+          folder={folder}
+          onToggle={onToggle}
+          onSelect={onSelect}
+          selectedFolder={selectedFolder}
+          level={level}
+        />
+      ))}
+    </div>
+  );
+};
+
+// FolderItem Component - pojedinačni folder
+const FolderItem = ({ folder, onToggle, onSelect, selectedFolder, level }) => {
+  const isSelected = selectedFolder?.id === folder.id;
+  const hasChildren = folder.children && folder.children.length > 0;
+  const indentClass = `pl-${level * 4}`;
+
+  return (
+    <div>
+      <div
+        className={`flex items-center gap-2 p-2 rounded-lg cursor-pointer transition-colors ${
+          isSelected
+            ? "bg-blue-50 text-blue-700"
+            : "hover:bg-gray-100 text-gray-700"
+        }`}
+        style={{ paddingLeft: `${level * 16}px` }}
+      >
+        {/* Toggle button for folders with children */}
+        {hasChildren && (
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggle(folder.id);
+            }}
+            className="p-1 hover:bg-gray-200 rounded"
+          >
+            {folder.expanded ? (
+              <ChevronDownIcon className="w-4 h-4" />
+            ) : (
+              <ChevronRightIcon className="w-4 h-4" />
+            )}
+          </button>
+        )}
+
+        {/* Folder icon and name */}
+        <div
+          className="flex items-center gap-2 flex-1"
+          onClick={() => onSelect(folder)}
+        >
+          {folder.expanded && hasChildren ? (
+            <FolderOpenIcon className="w-5 h-5" />
+          ) : (
+            <FolderIcon className="w-5 h-5" />
+          )}
+          <span className="text-sm font-medium">{folder.name}</span>
+          {folder.documentCount > 0 && (
+            <span className="text-xs text-gray-500 ml-auto">
+              ({folder.documentCount})
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* Render children if expanded */}
+      {hasChildren && folder.expanded && (
+        <FolderTree
+          folders={folder.children}
+          onToggle={onToggle}
+          onSelect={onSelect}
+          selectedFolder={selectedFolder}
+          level={level + 1}
+        />
+      )}
     </div>
   );
 };
