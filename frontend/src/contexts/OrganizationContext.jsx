@@ -30,15 +30,18 @@ export const OrganizationProvider = ({ children }) => {
         if (savedOrg) {
           setCurrentOrganization(savedOrg);
           setUserRole(savedOrg.user_role);
+          localStorage.setItem("currentOrganizationId", savedOrg.id);
         } else {
           // fallback to first organization
           setCurrentOrganization(organizations[0]);
           setUserRole(organizations[0].user_role);
+          localStorage.setItem("currentOrganizationId", organizations[0].id);
         }
       } else {
         // set first organization as default
         setCurrentOrganization(organizations[0]);
         setUserRole(organizations[0].user_role);
+        localStorage.setItem("currentOrganizationId", organizations[0].id);
       }
     }
   }, [organizations]);
