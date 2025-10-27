@@ -72,6 +72,8 @@ const ClientDetailsPage = () => {
     INITIAL_FOLDER_STRUCTURE
   );
   const [selectedFolder, setSelectedFolder] = useState(null);
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [stats, setStats] = useState({
     total_documents: 0,
     this_month: 0,
@@ -128,16 +130,26 @@ const ClientDetailsPage = () => {
     console.log("Edit client:", clientId);
   };
 
-  const handleDelete = () => {
-    // TODO: Otvoriti delete confirmation modal
-    console.log("Delete client:", clientId);
+  const handleDelete = async () => {
+    setDeleting(true);
+    try {
+      await apiService.deleteClient(clientId);
+      showSuccess("Klijent je uspješno obrisan");
+      navigate("/clients");
+    } catch (error) {
+      console.error("Error deleting client:", error);
+      showError(error.message || "Greška pri brisanju klijenta");
+    } finally {
+      setDeleting(false);
+      setShowDeleteModal(false);
+    }
   };
 
   const handleBack = () => {
     navigate("/clients");
   };
 
-  // Toggle folder expand/collapse
+  //toggle folder expand/collapse
   const toggleFolder = (folderId) => {
     const updateFolders = (folders) => {
       return folders.map((folder) => {
@@ -202,7 +214,7 @@ const ClientDetailsPage = () => {
             Edit
           </button>
           <button
-            onClick={handleDelete}
+            onClick={() => setShowDeleteModal(true)}
             className="flex items-center gap-2 px-4 py-2 border border-red-300 text-red-700 rounded-lg hover:bg-red-50 transition-colors"
           >
             <TrashIcon className="w-4 h-4" />
@@ -335,6 +347,15 @@ const ClientDetailsPage = () => {
           </div>
         </div>
       </div>
+
+      {/* Delete Confirmation Modal */}
+      <DeleteConfirmationModal
+        isOpen={showDeleteModal}
+        onClose={() => setShowDeleteModal(false)}
+        onConfirm={handleDelete}
+        clientName={client?.name}
+        isDeleting={deleting}
+      />
     </div>
   );
 };
@@ -425,6 +446,61 @@ const FolderItem = ({ folder, onToggle, onSelect, selectedFolder, level }) => {
           level={level + 1}
         />
       )}
+    </div>
+  );
+};
+
+// Delete Confirmation Modal Component
+const DeleteConfirmationModal = ({
+  isOpen,
+  onClose,
+  onConfirm,
+  clientName,
+  isDeleting,
+}) => {
+  if (!isOpen) return null;
+
+  return (
+    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+      <div className="bg-white rounded-lg shadow-xl p-6 max-w-md w-full mx-4">
+        <div className="flex items-center gap-3 mb-4">
+          <div className="flex-shrink-0 w-10 h-10 rounded-full bg-red-100 flex items-center justify-center">
+            <TrashIcon className="w-6 h-6 text-red-600" />
+          </div>
+          <h3 className="text-lg font-semibold text-gray-900">
+            Obriši klijenta
+          </h3>
+        </div>
+
+        <p className="text-gray-600 mb-6">
+          Da li ste sigurni da želite obrisati klijenta{" "}
+          <strong>{clientName}</strong>? Ova akcija se ne može poništiti.
+        </p>
+
+        <div className="flex gap-3 justify-end">
+          <button
+            onClick={onClose}
+            disabled={isDeleting}
+            className="px-4 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            Odustani
+          </button>
+          <button
+            onClick={onConfirm}
+            disabled={isDeleting}
+            className="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+          >
+            {isDeleting ? (
+              <>
+                <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white"></div>
+                Brisanje...
+              </>
+            ) : (
+              "Obriši"
+            )}
+          </button>
+        </div>
+      </div>
     </div>
   );
 };
