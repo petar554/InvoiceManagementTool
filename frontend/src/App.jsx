@@ -13,6 +13,7 @@ import DocumentsPage from "./pages/DocumentsPage";
 import UploadPage from "./pages/UploadPage";
 import ProfilePage from "./pages/ProfilePage";
 import ClientsPage from "./pages/ClientsPage";
+import ClientDetailsPage from "./pages/ClientDetailsPage";
 import OrganizationsPage from "./pages/OrganizationsPage";
 
 function App() {
@@ -53,6 +54,10 @@ function App() {
                         />
                         <Route path="/dashboard" element={<DashboardPage />} />
                         <Route path="/clients" element={<ClientsPage />} />
+                        <Route
+                          path="/clients/:clientId"
+                          element={<ClientDetailsPage />}
+                        />
                         <Route path="/documents" element={<DocumentsPage />} />
                         <Route path="/upload" element={<UploadPage />} />
                         <Route
