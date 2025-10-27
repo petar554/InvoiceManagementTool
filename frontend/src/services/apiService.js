@@ -234,6 +234,8 @@ class ApiService {
     if (params.status) searchParams.append("status", params.status);
     if (params.dateFrom) searchParams.append("dateFrom", params.dateFrom);
     if (params.dateTo) searchParams.append("dateTo", params.dateTo);
+    if (params.sortField) searchParams.append("sortField", params.sortField);
+    if (params.sortOrder) searchParams.append("sortOrder", params.sortOrder);
 
     const query = searchParams.toString();
     const endpoint = `/documents${query ? `?${query}` : ""}`;

@@ -92,6 +92,19 @@ router.get(
       .trim()
       .isLength({ min: 1, max: 100 })
       .withMessage("Search query must be between 1 and 100 characters"),
+    query("sortField")
+      .optional()
+      .isIn([
+        "created_at",
+        "original_filename",
+        "document_type",
+        "document_status",
+      ])
+      .withMessage("Invalid sort field"),
+    query("sortOrder")
+      .optional()
+      .isIn(["asc", "desc"])
+      .withMessage("Invalid sort order"),
   ],
   validateInput,
   async (req, res, next) => {
@@ -104,10 +117,24 @@ router.get(
         search,
         startDate,
         endDate,
+        sortField = "created_at",
+        sortOrder = "desc",
       } = req.query;
 
       const offset = (page - 1) * limit;
       const organizationId = req.organizationId; // Set by checkOrgMembership middleware
+
+      // Validate sort field to prevent SQL injection
+      const allowedSortFields = [
+        "created_at",
+        "original_filename",
+        "document_type",
+        "document_status",
+      ];
+      const validSortField = allowedSortFields.includes(sortField)
+        ? sortField
+        : "created_at";
+      const validSortOrder = sortOrder === "asc" ? true : false;
 
       let query = supabaseAdmin
         .from("dokumenti")
@@ -135,8 +162,7 @@ router.get(
           { count: "exact" }
         )
         .eq("organization_id", organizationId)
-        .order("created_at", { ascending: false })
-        .range(offset, offset + limit - 1);
+        .order(validSortField, { ascending: validSortOrder });
 
       // Apply filters
       if (type) {
@@ -152,36 +178,32 @@ router.get(
         query = query.lte("created_at", endDate);
       }
 
-      const { data: documents, error, count } = await query;
+      // Apply search filter using ilike for case-insensitive search
+      if (search) {
+        query = query.or(
+          `original_filename.ilike.%${search}%,filename.ilike.%${search}%`
+        );
+      }
+
+      // Apply pagination and execute query
+      const {
+        data: documents,
+        error,
+        count: totalCount,
+      } = await query.range(offset, offset + limit - 1);
 
       if (error) {
         console.error("Error fetching documents:", error);
         throw error;
       }
 
-      //if search is provided, filter results
-      let searchResults = documents;
-      if (search && documents.length > 0) {
-        const searchLower = search.toLowerCase();
-        searchResults = documents.filter(
-          (doc) =>
-            doc.original_filename?.toLowerCase().includes(searchLower) ||
-            doc.extracted_data?.invoice_number
-              ?.toLowerCase()
-              .includes(searchLower) ||
-            doc.clients?.name?.toLowerCase().includes(searchLower)
-        );
-      }
-
       res.json({
         success: true,
-        data: searchResults,
-        pagination: {
-          page: parseInt(page),
-          limit: parseInt(limit),
-          total: count,
-          pages: Math.ceil(count / limit),
-        },
+        documents: documents || [],
+        currentPage: parseInt(page),
+        totalPages: Math.ceil((totalCount || 0) / limit),
+        totalCount: totalCount || 0,
+        limit: parseInt(limit),
       });
     } catch (error) {
       next(error);
