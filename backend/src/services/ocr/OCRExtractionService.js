@@ -9,6 +9,8 @@
 
 const pdfParse = require("pdf-parse");
 const mammoth = require("mammoth");
+const { createWorker } = require("tesseract.js");
+const { pdfToPng } = require("pdf-to-png-converter");
 const {
   PIB_PATTERN,
   LOCAL_ACCOUNT_PATTERN,
@@ -17,6 +19,11 @@ const {
   QR_URL_PATTERN,
   PIB_CONTEXT_KEYWORDS,
 } = require("./config/documentPatterns");
+const {
+  normalizeText,
+  createFlexibleKeywordRegex,
+  findAllKeywordVariants,
+} = require("./utils/textNormalizer");
 
 class OCRExtractionService {
   /**
@@ -33,17 +40,130 @@ class OCRExtractionService {
       }
 
       const data = await pdfParse(buffer);
+      const extractedText = data.text || "";
+
+      // Smart fallback: Ako PDF nema text layer (< 50 chars), pokušaj OCR
+      if (extractedText.trim().length < 50) {
+        console.log(
+          "PDF has minimal text content (<50 chars). Attempting OCR..."
+        );
+
+        try {
+          const ocrResult = await this.extractTextFromImagePDF(buffer, {
+            lang: "eng",
+          });
+
+          return {
+            text: ocrResult.text,
+            pageCount: ocrResult.pageCount,
+            metadata: {
+              info: data.info || {},
+              version: data.version || null,
+              ocrUsed: true,
+              ocrConfidence: ocrResult.confidence,
+              ocrMethod: ocrResult.ocrMethod,
+            },
+          };
+        } catch (ocrError) {
+          console.warn("OCR fallback failed:", ocrError.message);
+          // Ako OCR ne uspe, vrati originalni (prazan) text
+          return {
+            text: extractedText,
+            pageCount: data.numpages || 0,
+            metadata: {
+              info: data.info || {},
+              version: data.version || null,
+              ocrUsed: false,
+              ocrError: ocrError.message,
+            },
+          };
+        }
+      }
 
       return {
-        text: data.text || "",
+        text: extractedText,
         pageCount: data.numpages || 0,
         metadata: {
           info: data.info || {},
           version: data.version || null,
+          ocrUsed: false,
         },
       };
     } catch (error) {
       throw new Error(`PDF extraction failed: ${error.message}`);
+    }
+  }
+
+  /**
+   * Ekstraktuje tekst iz skeniranog PDF-a (slike) koristeći OCR
+   *
+   * Koristi se za PDF dokumente koji nemaju text layer (skenirani dokumenti).
+   * Konvertuje PDF u PNG sliku i pokreće Tesseract OCR.
+   *
+   * @param {Buffer} buffer - PDF dokument kao buffer
+   * @param {Object} options - OCR opcije
+   * @param {string} options.lang - Jezik za OCR (default: 'eng')
+   * @param {number} options.pageNumber - Broj stranice za OCR (default: 1 - prva stranica)
+   * @returns {Promise<Object>} - { text: string, pageCount: number, confidence: number }
+   * @throws {Error} - Ako OCR processing ne uspe
+   */
+  async extractTextFromImagePDF(buffer, options = {}) {
+    const { lang = "eng", pageNumber = 1 } = options;
+    let worker = null;
+
+    try {
+      if (!Buffer.isBuffer(buffer)) {
+        throw new Error("Invalid input: buffer is required");
+      }
+
+      // 1. Konvertuj PDF u PNG slike
+      const pngPages = await pdfToPng(buffer, {
+        outputType: "buffer",
+        viewportScale: 2.0, // 2x scale za bolju OCR tačnost
+        pagesToProcess: [pageNumber], // Obradi samo specificiranu stranicu
+      });
+
+      if (!pngPages || pngPages.length === 0) {
+        throw new Error(`Failed to convert PDF page ${pageNumber} to image`);
+      }
+
+      const pageImage = pngPages[0];
+
+      // 2. Pokreni Tesseract OCR worker
+      worker = await createWorker(lang, 1, {
+        errorHandler: (err) => console.error("Tesseract error:", err),
+      });
+
+      // Konfiguriši OCR parametre za fakture/dokumente
+      await worker.setParameters({
+        tessedit_pageseg_mode: "1", // Automatic page segmentation with OSD
+        tessedit_char_whitelist: "", // Bez ograničenja - omogući sve karaktere
+      });
+
+      // 3. Prepoznaj tekst sa slike
+      const { data } = await worker.recognize(pageImage.content);
+
+      // 4. Cleanup
+      await worker.terminate();
+      worker = null;
+
+      return {
+        text: data.text || "",
+        pageCount: pageImage.pageNumber || 1,
+        confidence: data.confidence || 0,
+        ocrMethod: "tesseract",
+        processedPage: pageNumber,
+      };
+    } catch (error) {
+      // Cleanup worker u slučaju greške
+      if (worker) {
+        try {
+          await worker.terminate();
+        } catch (cleanupError) {
+          console.error("Failed to cleanup Tesseract worker:", cleanupError);
+        }
+      }
+      throw new Error(`OCR extraction failed: ${error.message}`);
     }
   }
 
@@ -181,16 +301,42 @@ class OCRExtractionService {
       beforeKeywords.sort((a, b) => b.relativeIndex - a.relativeIndex);
 
       const closestBefore = beforeKeywords[0];
-      return {
-        position: closestBefore.type,
-        context: text.substring(
-          beforeStart,
-          Math.min(text.length, pibIndex + pibLength + 20)
-        ),
-        direction: "BEFORE",
-        keywordPosition: closestBefore.absoluteIndex,
-        keyword: closestBefore.keyword,
-      };
+
+      // PROVJERA: Ako postoji sljedeći PIB, provjeri da li je keyword BLIŽI NJEMU
+      // Keyword koji je između trenutnog i sljedećeg PIB-a pripada sljedećem ako je bliži njemu
+      if (nextPibIndex !== null && closestBefore.absoluteIndex < nextPibIndex) {
+        const distanceFromCurrent = pibIndex - closestBefore.absoluteIndex;
+        const distanceFromNext = nextPibIndex - closestBefore.absoluteIndex;
+
+        // Ako je keyword bliži sljedećem PIB-u, skipuj ga (pripada sljedećem u BEFORE window-u)
+        if (distanceFromNext < distanceFromCurrent) {
+          // Ne koristi ovaj keyword - nastavi sa AFTER proverom ili UNKNOWN
+        } else {
+          // Keyword je bliži trenutnom PIB-u, koristi ga
+          return {
+            position: closestBefore.type,
+            context: text.substring(
+              beforeStart,
+              Math.min(text.length, pibIndex + pibLength + 20)
+            ),
+            direction: "BEFORE",
+            keywordPosition: closestBefore.absoluteIndex,
+            keyword: closestBefore.keyword,
+          };
+        }
+      } else {
+        // Nema sljedećeg PIB-a ili keyword je poslije sljedećeg - koristi ga
+        return {
+          position: closestBefore.type,
+          context: text.substring(
+            beforeStart,
+            Math.min(text.length, pibIndex + pibLength + 20)
+          ),
+          direction: "BEFORE",
+          keywordPosition: closestBefore.absoluteIndex,
+          keyword: closestBefore.keyword,
+        };
+      }
     }
 
     // 2. Provjeri AFTER keywords (najbliži PIB-u = najmanji index)
@@ -233,59 +379,128 @@ class OCRExtractionService {
   /**
    * Pronalazi sve neiskorišćene keywords u danom tekstu
    *
+   * NOVA IMPLEMENTACIJA: Koristi fleksibilno matching sa padežnim oblicima
+   * Automatski matchuje: kupac, kupca, kupcu, dobavljač, dobavljača, dobavljaču, itd.
+   *
+   * Keyword liste se učitavaju iz documentPatterns.js - SINGLE SOURCE OF TRUTH
+   *
    * @private
    * @param {string} text - Tekst za pretragu
    * @param {number} baseIndex - Početna pozicija teksta u odnosu na glavni dokument
    * @param {Set} usedKeywords - Set već iskorišćenih keyword pozicija
-   * @returns {Array} - [{ keyword, type, relativeIndex, absoluteIndex }]
+   * @returns {Array} - [{ keyword, type, relativeIndex, absoluteIndex, matchedVariant }]
    */
   _findAllKeywords(text, baseIndex, usedKeywords) {
     const foundKeywords = [];
-    const lowerText = text.toLowerCase();
 
-    // Provjeri ISSUER keywords
+    // Identifikuj koje riječi su "bazične" (nominativ) - kratke, jednostavne, bez dodatnih znakova
+    // Ove riječi će koristiti fleksibilno matching (automatski generiše sve padežne oblike)
+    const isBaseWord = (word) => {
+      const normalized = word.toLowerCase();
+      // Bazična riječ: jednočlana, kratka (<15 chars), nema razmake, nema "pib" prefix
+      return (
+        normalized.length < 15 &&
+        !normalized.includes(" ") &&
+        !normalized.includes("pib") &&
+        !normalized.includes("supplier") &&
+        !normalized.includes("customer") &&
+        !normalized.includes("buyer") &&
+        !normalized.includes("from") &&
+        !normalized.includes("to")
+      );
+    };
+
+    // ISSUER keywords - primijeni fleksibilno matching na bazične riječi
     for (const keyword of PIB_CONTEXT_KEYWORDS.issuer) {
-      const lowerKeyword = keyword.toLowerCase();
-      let index = lowerText.indexOf(lowerKeyword);
+      if (isBaseWord(keyword)) {
+        // Koristi fleksibilno matching - pronađi sve padežne oblike
+        const matches = findAllKeywordVariants(text, keyword);
 
-      while (index !== -1) {
-        const absoluteIndex = baseIndex + index;
+        for (const match of matches) {
+          const absoluteIndex = baseIndex + match.index;
 
-        // Provjeri da li je već iskorišćen
-        if (!usedKeywords.has(absoluteIndex)) {
-          foundKeywords.push({
-            keyword,
-            type: "ISSUER",
-            relativeIndex: index,
-            absoluteIndex,
-          });
+          if (!usedKeywords.has(absoluteIndex)) {
+            foundKeywords.push({
+              keyword,
+              matchedVariant: match.variant, // Koji oblik je pronađen (npr. "kupcu")
+              type: "ISSUER",
+              relativeIndex: match.index,
+              absoluteIndex,
+            });
+          }
         }
+      } else {
+        // Za složenije keyword-ove (fraze, engleski, specifični oblici) - koristi tačno matching
+        const lowerKeyword = keyword.toLowerCase();
+        const regex = new RegExp(
+          `(?<![\\p{L}\\p{N}])${this._escapeRegex(
+            lowerKeyword
+          )}(?![\\p{L}\\p{N}])`,
+          "giu"
+        );
+        let match;
 
-        // Traži sljedeću pojavu istog keyword-a
-        index = lowerText.indexOf(lowerKeyword, index + 1);
+        while ((match = regex.exec(text)) !== null) {
+          const index = match.index;
+          const absoluteIndex = baseIndex + index;
+
+          if (!usedKeywords.has(absoluteIndex)) {
+            foundKeywords.push({
+              keyword,
+              matchedVariant: match[0],
+              type: "ISSUER",
+              relativeIndex: index,
+              absoluteIndex,
+            });
+          }
+        }
       }
     }
 
-    // Provjeri RECEIVER keywords
+    // RECEIVER keywords - ista logika
     for (const keyword of PIB_CONTEXT_KEYWORDS.receiver) {
-      const lowerKeyword = keyword.toLowerCase();
-      let index = lowerText.indexOf(lowerKeyword);
+      if (isBaseWord(keyword)) {
+        // Fleksibilno matching za bazične riječi
+        const matches = findAllKeywordVariants(text, keyword);
 
-      while (index !== -1) {
-        const absoluteIndex = baseIndex + index;
+        for (const match of matches) {
+          const absoluteIndex = baseIndex + match.index;
 
-        // Provjeri da li je već iskorišćen
-        if (!usedKeywords.has(absoluteIndex)) {
-          foundKeywords.push({
-            keyword,
-            type: "RECEIVER",
-            relativeIndex: index,
-            absoluteIndex,
-          });
+          if (!usedKeywords.has(absoluteIndex)) {
+            foundKeywords.push({
+              keyword,
+              matchedVariant: match.variant,
+              type: "RECEIVER",
+              relativeIndex: match.index,
+              absoluteIndex,
+            });
+          }
         }
+      } else {
+        // Tačno matching za složenije keyword-ove
+        const lowerKeyword = keyword.toLowerCase();
+        const regex = new RegExp(
+          `(?<![\\p{L}\\p{N}])${this._escapeRegex(
+            lowerKeyword
+          )}(?![\\p{L}\\p{N}])`,
+          "giu"
+        );
+        let match;
 
-        // Traži sljedeću pojavu istog keyword-a
-        index = lowerText.indexOf(lowerKeyword, index + 1);
+        while ((match = regex.exec(text)) !== null) {
+          const index = match.index;
+          const absoluteIndex = baseIndex + index;
+
+          if (!usedKeywords.has(absoluteIndex)) {
+            foundKeywords.push({
+              keyword,
+              matchedVariant: match[0],
+              type: "RECEIVER",
+              relativeIndex: index,
+              absoluteIndex,
+            });
+          }
+        }
       }
     }
 
