@@ -18,10 +18,10 @@ const PIB_PATTERN = /\b\d{8}\b/g;
 
 /**
  * Local Account Number Pattern (Crna Gora format)
- * Format: XXX-XXXXXXXXXXXX (3 cifre - 12 cifara)
+ * Format: XXX-XXXXXXXXXXXX (3 cifre - 12-15 cifara)
  * Primjer: 540-000000000787106
  */
-const LOCAL_ACCOUNT_PATTERN = /\b\d{3}-\d{12}\b/g;
+const LOCAL_ACCOUNT_PATTERN = /\d{3}-\d{12,15}/g;
 
 /**
  * IBAN Account Number Pattern (Crna Gora)
@@ -62,8 +62,7 @@ const AMOUNT_PATTERN =
  * - URLs (https://suf.tax.gov.me/...)
  * - Specifični markeri kao "QR", "QR CODE", "VERIFY"
  */
-const QR_CODE_PATTERN =
-  /\b(?:QR\s*KOD|QR\s*CODE|VERIFIKUJ|VERIFY|PROVJERI)\b/gi;
+const QR_CODE_PATTERN = /(?:QR\s*KOD|QR\s*CODE|VERIFIKUJ|VERIFY|PROVJERI)/gi;
 
 /**
  * QR URL Pattern (Poreska uprava QR link)
@@ -84,6 +83,7 @@ const INVOICE_KEYWORDS = {
   // Primarne riječi - jaka indikacija fakture (pronađene u gornjih 30%)
   primary: [
     "FAKTURA",
+    "PROFAKTURA",
     "INVOICE",
     "RAČUN",
     "BROJ FAKTURE",
@@ -125,14 +125,14 @@ const INVOICE_KEYWORDS = {
     "IZDAVALAC",
     "DOBAVLJAČ",
     "PRODAVAC",
-    "PLATILAC",
+    "PRIMALAC", // Primalac fakture/novca = onaj ko izdaje fakturu
     "SUPPLIER",
     "SELLER",
     "FROM",
   ],
 
   receiver: [
-    "PRIMALAC",
+    "PLATILAC", // Platilac = onaj ko plaća = kupac
     "KUPAC",
     "NARUČILAC",
     "BUYER",
@@ -238,26 +238,75 @@ const CONTRACT_KEYWORDS = {
 /**
  * Ključne riječi za kontekstualnu analizu PIB-a
  * Pomoću ovih riječi određujemo da li je PIB izdavaoca ili primaoca
+ *
+ * VAŽNO: Uključeni su svi padežni oblici i česte varijante riječi
+ * jer OCR tekst može sadržati bilo koji oblik (npr. "kupcu" umjesto "kupac")
  */
 const PIB_CONTEXT_KEYWORDS = {
   issuer: [
+    // Izdavalac - svi oblici
     "izdavalac",
+    "izdavaoca", // genitiv
+    "izdavaocu", // dativ
+    "izdavaocем", // instrumental
+    "izdao", // "Izdao: Ime Prezime" - česta forma
+    "lzdao", // OCR greška: "I" se često prepoznaje kao "l"
+
+    // Dobavljač - svi oblici
     "dobavljač",
+    "dobavljac", // bez dijakritickog znaka
+    "dobavljača", // genitiv
+    "dobavljaca", // genitiv bez dijakritika
+    "dobavljaču", // dativ
+    "dobavljacu", // dativ bez dijakritika
+
+    // Prodavac - svi oblici
     "prodavac",
-    "platilac",
+    "prodavca", // genitiv
+    "prodavcu", // dativ
+
+    // Primalac - svi oblici (Primalac fakture/novca = dobavljač)
+    "primalac",
+    "primaoca", // genitiv
+    "primaocu", // dativ
+
+    // Engleski
     "supplier",
     "from",
+
+    // Kombinacije sa PIB
     "pib izdavaoca",
     "pib dobavljača",
+    "pib dobavljaca",
+    "pib prodavca",
   ],
 
   receiver: [
-    "primalac",
+    // Platilac - svi oblici (Platilac = onaj ko plaća = kupac)
+    "platilac",
+    "platioca", // genitiv
+    "platiocu", // dativ
+
+    // Kupac - svi oblici
     "kupac",
+    "kupca", // genitiv
+    "kupcu", // dativ - NAJČEŠĆI OBLIK u dokumentima!
+
+    // Naručilac - svi oblici
     "naručilac",
+    "narucioc", // bez dijakritika
+    "naručioca", // genitiv
+    "narucioca", // genitiv bez dijakritika
+    "naručiocu", // dativ
+    "naruciocu", // dativ bez dijakritika
+
+    // Engleski
     "buyer",
     "customer",
     "to",
+    "bill to",
+
+    // Kombinacije sa PIB
     "pib primaoca",
     "pib kupca",
   ],
