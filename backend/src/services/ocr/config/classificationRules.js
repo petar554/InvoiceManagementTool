@@ -189,8 +189,11 @@ const CLIENT_IDENTIFICATION_RULES = {
     lowConfidence: 0.7, // Granica ispod koje se odbacuje
   },
 
-  // PIB context window (karakteri prije i poslije PIB-a)
-  pibContextWindow: 200,
+  // PIB context window sizes (directional analysis)
+  pibContextWindow: {
+    before: 150, // Karakteri PRIJE PIB-a (header sekcija - prioritet)
+    after: 50, // Karakteri POSLIJE PIB-a (inline labele - fallback)
+  },
 
   // Account number validation
   accountNumberMinLength: 15, // XXX-XXXXXXXXXXXX = 16 chars
