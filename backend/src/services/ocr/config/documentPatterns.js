@@ -292,6 +292,11 @@ const PIB_CONTEXT_KEYWORDS = {
     "kupca", // genitiv
     "kupcu", // dativ - NAJČEŠĆI OBLIK u dokumentima!
 
+    // Komitent - svi oblici (Komitent = klijent banke, često korišćen termin)
+    "komitent",
+    "komitenta", // genitiv
+    "komitentu", // dativ
+
     // Naručilac - svi oblici
     "naručilac",
     "narucioc", // bez dijakritika
