@@ -1,6 +1,13 @@
 /**
  * OCR Extraction Service
  *
+ * UPDATED: Nov 2025 - Google Vision + AI Fallback Architecture
+ *
+ * OCR Pipeline:
+ * 1. Google Cloud Vision API (primary) - 95%+ accuracy
+ * 2. GPT-4o mini (AI fallback) - for low confidence results
+ * 3. Manual Review Queue - for complete failures
+ *
  * Low-level OCR operacije i ekstrakcija strukturiranih podataka iz dokumenata
  * Podržava PDF i DOCX formate
  *
@@ -9,8 +16,9 @@
 
 const pdfParse = require("pdf-parse");
 const mammoth = require("mammoth");
-const { createWorker } = require("tesseract.js");
 const { pdfToPng } = require("pdf-to-png-converter");
+const vision = require("@google-cloud/vision");
+const OpenAI = require("openai");
 const {
   PIB_PATTERN,
   LOCAL_ACCOUNT_PATTERN,
@@ -26,6 +34,52 @@ const {
 } = require("./utils/textNormalizer");
 
 class OCRExtractionService {
+  constructor() {
+    // Initialize Google Vision Client
+    // Google SDK automatically loads credentials from GOOGLE_APPLICATION_CREDENTIALS env var
+    this.visionClient = null;
+    if (process.env.GOOGLE_APPLICATION_CREDENTIALS) {
+      try {
+        this.visionClient = new vision.ImageAnnotatorClient();
+        console.log("[OCR] ✓ Google Vision client initialized");
+      } catch (err) {
+        console.error(
+          "[OCR] ✗ Failed to initialize Google Vision:",
+          err.message
+        );
+        this.visionClient = null;
+      }
+    } else {
+      console.warn(
+        "[OCR] GOOGLE_APPLICATION_CREDENTIALS not set - Vision API disabled"
+      );
+    }
+
+    // Initialize OpenAI Client (AI Fallback)
+    this.openaiClient = null;
+    if (process.env.OPENAI_API_KEY) {
+      try {
+        this.openaiClient = new OpenAI({
+          apiKey: process.env.OPENAI_API_KEY,
+        });
+        console.log("[OCR] OpenAI client initialized (AI fallback enabled)");
+      } catch (err) {
+        console.warn("[OCR] Failed to initialize OpenAI:", err.message);
+      }
+    } else {
+      console.warn("[OCR] OPENAI_API_KEY not set - AI fallback disabled");
+    }
+
+    // OCR Configuration Thresholds
+    this.config = {
+      minConfidence: parseFloat(process.env.OCR_MIN_CONFIDENCE || "0.70"),
+      minPIBs: parseInt(process.env.OCR_MIN_PIBS || "1", 10),
+      aiFallbackEnabled: process.env.AI_FALLBACK_ENABLED !== "false",
+    };
+
+    console.log("[OCR] Configuration:", this.config);
+  }
+
   /**
    * Ekstraktuje tekst iz PDF dokumenta
    *
@@ -61,7 +115,10 @@ class OCRExtractionService {
               version: data.version || null,
               ocrUsed: true,
               ocrConfidence: ocrResult.confidence,
-              ocrMethod: ocrResult.ocrMethod,
+              ocrMethod: ocrResult.method, // FIX: use 'method' not 'ocrMethod'
+              needsReview: ocrResult.needsReview,
+              pibs: ocrResult.pibs || [], // Pass through AI-classified PIBs
+              accounts: ocrResult.accounts || [], // Pass through extracted accounts
             },
           };
         } catch (ocrError) {
@@ -97,73 +154,256 @@ class OCRExtractionService {
   /**
    * Ekstraktuje tekst iz skeniranog PDF-a (slike) koristeći OCR
    *
-   * Koristi se za PDF dokumente koji nemaju text layer (skenirani dokumenti).
-   * Konvertuje PDF u PNG sliku i pokreće Tesseract OCR.
+   * NOVA ARHITEKTURA (Nov 2025):
+   * 1. Google Cloud Vision API (primarni OCR)
+   * 2. GPT-4o mini fallback (AI za low-confidence rezultate)
+   * 3. Manual Review Queue flagovanje
    *
    * @param {Buffer} buffer - PDF dokument kao buffer
    * @param {Object} options - OCR opcije
-   * @param {string} options.lang - Jezik za OCR (default: 'eng')
-   * @param {number} options.pageNumber - Broj stranice za OCR (default: 1 - prva stranica)
-   * @returns {Promise<Object>} - { text: string, pageCount: number, confidence: number }
+   * @param {number} options.pageNumber - Broj stranice za OCR (default: 1)
+   * @returns {Promise<Object>} - { text, pageCount, confidence, method, needsReview, pibs, accounts }
    * @throws {Error} - Ako OCR processing ne uspe
    */
   async extractTextFromImagePDF(buffer, options = {}) {
-    const { lang = "eng", pageNumber = 1 } = options;
-    let worker = null;
+    const { pageNumber = 1 } = options;
 
     try {
       if (!Buffer.isBuffer(buffer)) {
         throw new Error("Invalid input: buffer is required");
       }
 
-      // 1. Konvertuj PDF u PNG slike
+      console.log(`[OCR] Starting extraction for page ${pageNumber}...`);
+
+      // 1. convert PDF to PNG image
       const pngPages = await pdfToPng(buffer, {
         outputType: "buffer",
-        viewportScale: 2.0, // 2x scale za bolju OCR tačnost
-        pagesToProcess: [pageNumber], // Obradi samo specificiranu stranicu
+        viewportScale: 2.0,
+        pagesToProcess: [pageNumber],
       });
 
       if (!pngPages || pngPages.length === 0) {
         throw new Error(`Failed to convert PDF page ${pageNumber} to image`);
       }
 
-      const pageImage = pngPages[0];
+      const pageImage = pngPages[0].content;
+      console.log(`[OCR] PDF converted to PNG (${pageImage.length} bytes)`);
 
-      // 2. Pokreni Tesseract OCR worker
-      worker = await createWorker(lang, 1, {
-        errorHandler: (err) => console.error("Tesseract error:", err),
-      });
+      // 2. GOOGLE VISION OCR (Primary)
+      let result = await this._performGoogleVisionOCR(pageImage);
 
-      // Konfiguriši OCR parametre za fakture/dokumente
-      await worker.setParameters({
-        tessedit_pageseg_mode: "1", // Automatic page segmentation with OSD
-        tessedit_char_whitelist: "", // Bez ograničenja - omogući sve karaktere
-      });
+      // 3. Extract PIBs and validate result
+      const pibs = this.extractPIBs(result.text);
 
-      // 3. Prepoznaj tekst sa slike
-      const { data } = await worker.recognize(pageImage.content);
+      // UPDATED: isSuccessful now includes PIB classification check
+      // AI fallback activates if ANY of these fail:
+      // - Low confidence (< minConfidence)
+      // - Insufficient PIBs (< minPIBs)
+      // - PIBs not properly classified (all UNKNOWN)
+      const isSuccessful =
+        result.confidence >= this.config.minConfidence &&
+        pibs.length >= this.config.minPIBs &&
+        this._arePIBsProperlyClassified(pibs);
 
-      // 4. Cleanup
-      await worker.terminate();
-      worker = null;
+      console.log(
+        `[OCR] Google Vision: ${result.confidence.toFixed(2)} confidence, ${
+          pibs.length
+        } PIBs found, ${
+          this._arePIBsProperlyClassified(pibs) ? "CLASSIFIED" : "UNCLASSIFIED"
+        }`
+      );
+
+      // 4. AI FALLBACK if Google Vision insufficient
+      if (!isSuccessful && this.config.aiFallbackEnabled && this.openaiClient) {
+        console.log(
+          "[OCR] Google Vision insufficient. Attempting AI fallback..."
+        );
+
+        try {
+          result = await this._performAIFallback(pageImage, result.text);
+          console.log(
+            `[OCR] AI Fallback: ${result.confidence.toFixed(2)} confidence, ${
+              result.pibs.length
+            } PIBs found`
+          );
+        } catch (aiError) {
+          console.warn("[OCR] AI fallback failed:", aiError.message);
+          // Keep Google Vision result even if AI fails
+        }
+      }
+
+      // 5. Determine if manual review needed
+      const needsReview =
+        result.confidence < this.config.minConfidence ||
+        (result.pibs && result.pibs.length < this.config.minPIBs);
+
+      if (needsReview) {
+        console.warn(
+          "[OCR] ⚠️  Document flagged for MANUAL REVIEW (low confidence or insufficient PIBs)"
+        );
+      }
 
       return {
-        text: data.text || "",
-        pageCount: pageImage.pageNumber || 1,
-        confidence: data.confidence || 0,
-        ocrMethod: "tesseract",
+        text: result.text || "",
+        pageCount: pngPages.length,
+        confidence: result.confidence || 0,
+        method: result.method || "google-vision",
+        needsReview,
+        pibs: result.pibs || pibs,
+        accounts: result.accounts || [],
         processedPage: pageNumber,
       };
     } catch (error) {
-      // Cleanup worker u slučaju greške
-      if (worker) {
-        try {
-          await worker.terminate();
-        } catch (cleanupError) {
-          console.error("Failed to cleanup Tesseract worker:", cleanupError);
-        }
+      console.error("[OCR] Extraction failed:", error.message);
+
+      // Return error state with manual review flag
+      return {
+        text: "",
+        pageCount: 0,
+        confidence: 0,
+        method: "error",
+        needsReview: true,
+        pibs: [],
+        accounts: [],
+        error: error.message,
+      };
+    }
+  }
+
+  /**
+   * Google Cloud Vision OCR - Primary Engine
+   *
+   * @private
+   * @param {Buffer} imageBuffer - PNG image buffer
+   * @returns {Promise<Object>} - { text, confidence, method }
+   */
+  async _performGoogleVisionOCR(imageBuffer) {
+    if (!this.visionClient) {
+      throw new Error(
+        "Google Vision client not initialized. Check GOOGLE_APPLICATION_CREDENTIALS."
+      );
+    }
+
+    try {
+      const [result] = await this.visionClient.documentTextDetection({
+        image: { content: imageBuffer },
+      });
+
+      const fullText = result.fullTextAnnotation;
+
+      if (!fullText || !fullText.text) {
+        throw new Error("No text detected by Google Vision");
       }
-      throw new Error(`OCR extraction failed: ${error.message}`);
+
+      return {
+        text: fullText.text,
+        confidence: fullText.pages?.[0]?.confidence || 0,
+        method: "google-vision",
+      };
+    } catch (error) {
+      throw new Error(`Google Vision OCR failed: ${error.message}`);
+    }
+  }
+
+  /**
+   * AI Fallback - GPT-4o mini for low-confidence results
+   *
+   * Structured extraction using vision-capable LLM
+   *
+   * @private
+   * @param {Buffer} imageBuffer - PNG image buffer
+   * @param {string} fallbackText - Text from primary OCR (for context)
+   * @returns {Promise<Object>} - { text, confidence, method, pibs, accounts }
+   */
+  async _performAIFallback(imageBuffer, fallbackText = "") {
+    if (!this.openaiClient) {
+      throw new Error("OpenAI client not initialized. Check OPENAI_API_KEY.");
+    }
+
+    try {
+      const base64Image = imageBuffer.toString("base64");
+
+      const response = await this.openaiClient.chat.completions.create({
+        model: "gpt-4o-mini", // best price/performance ratio
+        messages: [
+          {
+            role: "user",
+            content: [
+              {
+                type: "text",
+                text: `Analyze this invoice/document image and extract:
+
+1. ALL 8-digit tax identification numbers (these are EQUIVALENT, extract ALL):
+   - PIB: xxxxxxxx (Montenegro/Serbia tax ID)
+   - OIB: xxxxxxxx (Croatia tax ID)
+   - Poreski broj: xxxxxxxx (general tax number)
+   - Tax ID / Tax Number: xxxxxxxx
+   
+   CRITICAL: Extract numbers with ANY of these labels - they are the same thing!
+
+2. Account numbers (IBAN format ME + 20 digits, or local format XXX-XXXXXXXXXXXX)
+
+3. Identify which tax ID belongs to:
+   - ISSUER (supplier, seller, dobavljač, izdavalac, prodavac)
+   - RECEIVER (buyer, customer, kupac, platilac, komitent)
+
+Return ONLY valid JSON in this exact format:
+{
+  "pibs": [
+    { "pib": "12345678", "position": "ISSUER" },
+    { "pib": "87654321", "position": "RECEIVER" }
+  ],
+  "accounts": ["ME25520042000000529729", "540-000000000787106"],
+  "confidence": 0.95,
+  "rawText": "extracted full text from image"
+}
+
+VALIDATION RULES:
+- Tax IDs must be EXACTLY 8 digits (no more, no less)
+- Accept ANY label: PIB, OIB, Poreski broj, Tax ID, etc.
+- Only include data you can clearly see in the image
+- Set confidence 0-1 based on image clarity
+- If unsure about position, use "UNKNOWN"
+
+EXAMPLES:
+"PIB: 02325446" → { "pib": "02325446", ... }
+"OIB: 03212173" → { "pib": "03212173", ... }
+"Poreski broj 01234567" → { "pib": "01234567", ... }`,
+              },
+              {
+                type: "image_url",
+                image_url: {
+                  url: `data:image/png;base64,${base64Image}`,
+                },
+              },
+            ],
+          },
+        ],
+        response_format: { type: "json_object" },
+        max_tokens: 2000,
+      });
+
+      const content = response.choices[0].message.content;
+      const result = JSON.parse(content);
+
+      // Validate result structure
+      if (!result.pibs || !Array.isArray(result.pibs)) {
+        throw new Error("Invalid AI response: missing pibs array");
+      }
+
+      // Apply smart pairing logic to AI results (same as OCR)
+      // If we have exactly 2 PIBs and one is classified, infer the other
+      const pairedPibs = this._smartPairPIBs(result.pibs);
+
+      return {
+        text: result.rawText || fallbackText,
+        confidence: result.confidence || 0.5,
+        method: "gpt4-mini-vision",
+        pibs: pairedPibs,
+        accounts: result.accounts || [],
+      };
+    } catch (error) {
+      throw new Error(`AI fallback failed: ${error.message}`);
     }
   }
 
@@ -341,27 +581,27 @@ class OCRExtractionService {
 
     // 2. Provjeri AFTER keywords (najbliži PIB-u = najmanji index)
     // ALI samo ako keyword nije između trenutnog i sljedećeg PIB-a
-    if (afterKeywords.length > 0) {
-      // Sortiraj od najbližeg (najmanji index u after tekstu)
-      afterKeywords.sort((a, b) => a.relativeIndex - b.relativeIndex);
+    // if (afterKeywords.length > 0) {
+    //   // Sortiraj od najbližeg (najmanji index u after tekstu)
+    //   afterKeywords.sort((a, b) => a.relativeIndex - b.relativeIndex);
 
-      const closestAfter = afterKeywords[0];
+    //   const closestAfter = afterKeywords[0];
 
-      // Ako postoji sljedeći PIB, provjeri da li keyword pripada njemu
-      // Keyword između dva PIB-a pripada SLJEDEĆEM (u njegovom BEFORE window-u)
-      const shouldSkipAfterKeyword =
-        nextPibIndex !== null && closestAfter.absoluteIndex < nextPibIndex;
+    //   // Ako postoji sljedeći PIB, provjeri da li keyword pripada njemu
+    //   // Keyword između dva PIB-a pripada SLJEDEĆEM (u njegovom BEFORE window-u)
+    //   const shouldSkipAfterKeyword =
+    //     nextPibIndex !== null && closestAfter.absoluteIndex < nextPibIndex;
 
-      if (!shouldSkipAfterKeyword) {
-        return {
-          position: closestAfter.type,
-          context: text.substring(Math.max(0, pibIndex - 20), afterEnd),
-          direction: "AFTER",
-          keywordPosition: closestAfter.absoluteIndex,
-          keyword: closestAfter.keyword,
-        };
-      }
-    }
+    //   if (!shouldSkipAfterKeyword) {
+    //     return {
+    //       position: closestAfter.type,
+    //       context: text.substring(Math.max(0, pibIndex - 20), afterEnd),
+    //       direction: "AFTER",
+    //       keywordPosition: closestAfter.absoluteIndex,
+    //       keyword: closestAfter.keyword,
+    //     };
+    //   }
+    // }
 
     // 3. Nije pronađen keyword - UNKNOWN
     return {
@@ -535,6 +775,28 @@ class OCRExtractionService {
 
     // Smart pairing: Ako imamo tačno 2 PIB-a, pokuša "upariti" ISSUER i RECEIVER
     return this._smartPairPIBs(deduplicatedPibs);
+  }
+
+  /**
+   * Provjerava da li su PIB-ovi pravilno klasifikovani
+   *
+   * Uspješna klasifikacija = bar jedan PIB ima poziciju ISSUER ili RECEIVER
+   * Ovo je ključni kriterijum za odluku da li aktivirati AI fallback
+   *
+   * @private
+   * @param {Array<Object>} pibs - Ekstrahovani PIB-ovi
+   * @returns {boolean} - true ako je bar jedan PIB klasifikovan
+   */
+  _arePIBsProperlyClassified(pibs) {
+    if (!pibs || pibs.length === 0) {
+      return false;
+    }
+
+    // Bar jedan PIB mora imati specifičnu poziciju (ISSUER ili RECEIVER)
+    // Ovo osigurava da OCR nije samo pronašao brojeve, već i kontekst
+    return pibs.some(
+      (pib) => pib.position === "ISSUER" || pib.position === "RECEIVER"
+    );
   }
 
   /**
@@ -781,5 +1043,5 @@ class OCRExtractionService {
   }
 }
 
-// Export singleton instance
-module.exports = new OCRExtractionService();
+// Export class (NOT singleton) to avoid premature .env loading
+module.exports = OCRExtractionService;
