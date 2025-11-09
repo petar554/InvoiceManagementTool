@@ -72,7 +72,7 @@ class OCRExtractionService {
 
     // OCR Configuration Thresholds
     this.config = {
-      minConfidence: parseFloat(process.env.OCR_MIN_CONFIDENCE || "0.70"),
+      minConfidence: parseFloat(process.env.OCR_MIN_CONFIDENCE || "0.85"),
       minPIBs: parseInt(process.env.OCR_MIN_PIBS || "1", 10),
       aiFallbackEnabled: process.env.AI_FALLBACK_ENABLED !== "false",
     };
@@ -117,6 +117,7 @@ class OCRExtractionService {
               ocrConfidence: ocrResult.confidence,
               ocrMethod: ocrResult.method, // FIX: use 'method' not 'ocrMethod'
               needsReview: ocrResult.needsReview,
+              reviewReason: ocrResult.reviewReason, // Pass through review reason (e.g., 'ai_fallback_failed: rate limit')
               pibs: ocrResult.pibs || [], // Pass through AI-classified PIBs
               accounts: ocrResult.accounts || [], // Pass through extracted accounts
             },
@@ -159,10 +160,14 @@ class OCRExtractionService {
    * 2. GPT-4o mini fallback (AI za low-confidence rezultate)
    * 3. Manual Review Queue flagovanje
    *
+   * AUTOMATIC MANUAL REVIEW ACTIVATION:
+   * - Ako AI fallback ne uspije (rate limit, API error, parsing error), dokument se automatski flaguje za Manual Review
+   *
    * @param {Buffer} buffer - PDF dokument kao buffer
    * @param {Object} options - OCR opcije
    * @param {number} options.pageNumber - Broj stranice za OCR (default: 1)
-   * @returns {Promise<Object>} - { text, pageCount, confidence, method, needsReview, pibs, accounts }
+   * @returns {Promise<Object>} - { text, pageCount, confidence, method, needsReview, reviewReason, pibs, accounts }
+   *   - reviewReason: 'ai_fallback_failed: <error>' | 'low_confidence_or_insufficient_data' | null
    * @throws {Error} - Ako OCR processing ne uspe
    */
   async extractTextFromImagePDF(buffer, options = {}) {
@@ -214,6 +219,9 @@ class OCRExtractionService {
       );
 
       // 4. AI FALLBACK if Google Vision insufficient
+      let aiFallbackFailed = false;
+      let aiFallbackError = null;
+
       if (!isSuccessful && this.config.aiFallbackEnabled && this.openaiClient) {
         console.log(
           "[OCR] Google Vision insufficient. Attempting AI fallback..."
@@ -227,19 +235,33 @@ class OCRExtractionService {
             } PIBs found`
           );
         } catch (aiError) {
-          console.warn("[OCR] AI fallback failed:", aiError.message);
-          // Keep Google Vision result even if AI fails
+          aiFallbackFailed = true;
+          aiFallbackError = aiError.message;
+
+          console.error("[OCR] ⚠️  AI fallback FAILED:", aiError.message);
+          console.warn(
+            "[OCR] Keeping Google Vision result, but flagging for MANUAL REVIEW"
+          );
+          // Keep Google Vision result even if AI fails, but flag for manual review
         }
       }
 
       // 5. Determine if manual review needed
+      // Manual review is required if:
+      // - Low confidence or insufficient PIBs in final result
+      // - AI fallback was needed but failed (rate limit, API error, etc.)
       const needsReview =
         result.confidence < this.config.minConfidence ||
-        (result.pibs && result.pibs.length < this.config.minPIBs);
+        (result.pibs && result.pibs.length < this.config.minPIBs) ||
+        aiFallbackFailed;
 
       if (needsReview) {
+        const reason = aiFallbackFailed
+          ? `AI fallback failed: ${aiFallbackError}`
+          : "low confidence or insufficient PIBs";
+
         console.warn(
-          "[OCR] ⚠️  Document flagged for MANUAL REVIEW (low confidence or insufficient PIBs)"
+          `[OCR] ⚠️  Document flagged for MANUAL REVIEW (${reason})`
         );
       }
 
@@ -249,6 +271,11 @@ class OCRExtractionService {
         confidence: result.confidence || 0,
         method: result.method || "google-vision",
         needsReview,
+        reviewReason: aiFallbackFailed
+          ? `ai_fallback_failed: ${aiFallbackError}`
+          : needsReview
+          ? "low_confidence_or_insufficient_data"
+          : null,
         pibs: result.pibs || pibs,
         accounts: result.accounts || [],
         processedPage: pageNumber,
