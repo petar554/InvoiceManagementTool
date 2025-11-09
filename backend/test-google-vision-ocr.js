@@ -74,7 +74,7 @@ async function testPDF(pdfPath) {
     const method = result.metadata?.ocrMethod || "N/A";
     const methodLabel = methodDisplay[method] || method;
 
-    console.log(`${colors.bright}OCR Method:${colors.reset} ${methodLabel}`);
+    console.log(`${colors.bright}Method:${colors.reset} ${methodLabel}`);
     console.log(
       `${colors.bright}Confidence:${colors.reset} ${(
         (result.metadata?.ocrConfidence || 0) * 100
@@ -87,6 +87,14 @@ async function testPDF(pdfPath) {
           : colors.green + "NO" + colors.reset
       }`
     );
+
+    // Display review reason if document needs manual review
+    if (result.metadata?.needsReview && result.metadata?.reviewReason) {
+      console.log(
+        `${colors.bright}Review Reason:${colors.reset} ${colors.yellow}${result.metadata.reviewReason}${colors.reset}`
+      );
+    }
+
     console.log(
       `${colors.bright}Text Length:${colors.reset} ${result.text.length} characters`
     );
@@ -171,10 +179,11 @@ async function testPDF(pdfPath) {
     if (success) {
       log(colors.green, "✓ SUCCESS", "Document processed successfully");
     } else if (result.metadata?.needsReview) {
+      const reason = result.metadata?.reviewReason || "Unknown reason";
       log(
         colors.yellow,
         "⚠ MANUAL REVIEW",
-        "Document flagged for manual review"
+        `Document flagged for manual review (${reason})`
       );
     } else {
       log(colors.red, "✗ FAILED", "OCR failed to extract required data");
@@ -189,6 +198,11 @@ async function testPDF(pdfPath) {
     );
     console.log(`  - Method: ${methodLabel}`);
     console.log(`  - Duration: ${duration}s`);
+
+    // Display review reason in summary if needed
+    if (result.metadata?.needsReview && result.metadata?.reviewReason) {
+      console.log(`  - Review Reason: ${result.metadata.reviewReason}`);
+    }
 
     return {
       success,
@@ -247,7 +261,7 @@ async function main() {
     __dirname,
     "..",
     "Documents (testing)",
-    "DAUTI - KOMERC Invoice 1-1371943 13.Oct 2025.pdf"
+    "35IZMIRBUDVAInvoice345-202529.09.2025.pdf"
   );
 
   if (!fs.existsSync(testPDFPath)) {

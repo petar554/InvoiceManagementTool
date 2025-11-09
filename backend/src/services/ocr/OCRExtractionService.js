@@ -223,9 +223,26 @@ class OCRExtractionService {
       let aiFallbackError = null;
 
       if (!isSuccessful && this.config.aiFallbackEnabled && this.openaiClient) {
-        console.log(
-          "[OCR] Google Vision insufficient. Attempting AI fallback..."
+        // Log detailed reason WHY Google Vision was insufficient
+        const reasons = [];
+        if (result.confidence < this.config.minConfidence) {
+          reasons.push(
+            `Low confidence (${result.confidence.toFixed(2)} < ${this.config.minConfidence})`
+          );
+        }
+        if (pibs.length < this.config.minPIBs) {
+          reasons.push(
+            `Insufficient PIBs (${pibs.length} < ${this.config.minPIBs})`
+          );
+        }
+        if (!this._arePIBsProperlyClassified(pibs)) {
+          reasons.push(`PIBs not classified (all UNKNOWN)`);
+        }
+
+        console.warn(
+          `[OCR] ⚠️  Google Vision insufficient: ${reasons.join(", ")}`
         );
+        console.log("[OCR] 🤖 Activating AI Fallback (GPT-4o mini)...");
 
         try {
           result = await this._performAIFallback(pageImage, result.text);
