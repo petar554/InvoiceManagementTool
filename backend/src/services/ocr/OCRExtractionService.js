@@ -227,7 +227,9 @@ class OCRExtractionService {
         const reasons = [];
         if (result.confidence < this.config.minConfidence) {
           reasons.push(
-            `Low confidence (${result.confidence.toFixed(2)} < ${this.config.minConfidence})`
+            `Low confidence (${result.confidence.toFixed(2)} < ${
+              this.config.minConfidence
+            })`
           );
         }
         if (pibs.length < this.config.minPIBs) {
