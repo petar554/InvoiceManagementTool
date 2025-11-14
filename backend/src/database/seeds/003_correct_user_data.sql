@@ -68,7 +68,6 @@ INSERT INTO clients (
     phone,
     address,
     city,
-    industry,
     is_active
 ) VALUES 
 (
@@ -79,7 +78,6 @@ INSERT INTO clients (
     '+382 20 123 456',
     'Bulevar Svetog Petra Cetinjskog 1',
     'Podgorica',
-    'IT Services',
     true
 ),
 (
@@ -90,7 +88,6 @@ INSERT INTO clients (
     '+382 20 654 321',
     'Moskovska 15',
     'Podgorica',
-    'Media Production',
     true
 ),
 (
@@ -101,7 +98,6 @@ INSERT INTO clients (
     '+382 30 987 654',
     'Trg Sunca 5',
     'Budva',
-    'Hospitality',
     true
 )
 ON CONFLICT (organization_id, tax_id) DO NOTHING;
